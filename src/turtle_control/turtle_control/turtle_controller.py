@@ -7,6 +7,7 @@ and reporting which RGB channel dominates the background underneath it.
 
 import rclpy
 from geometry_msgs.msg import Twist
+from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.node import Node
 from std_msgs.msg import String
 from turtlesim.msg import Color
@@ -32,23 +33,52 @@ class TurtleController(Node):
     def __init__(self):
         super().__init__('turtle_controller')
 
-        self.linear_speed = 2.0
-        self.angular_speed = 2.0
+        # Nothing below is hardcoded: every topic name and tuning constant is
+        # a ROS 2 parameter, so it can be remapped from the command line or a
+        # launch file without touching this file.
+        cmd_vel_topic = self._param(
+            'cmd_vel_topic', '/turtle1/cmd_vel',
+            'Topic the velocity commands are published on.')
+        color_sensor_topic = self._param(
+            'color_sensor_topic', '/turtle1/color_sensor',
+            "Topic carrying the turtle's turtlesim/msg/Color samples.")
+        dominant_color_topic = self._param(
+            'dominant_color_topic', '/dominant_color',
+            'Topic the dominant background colour is published on.')
 
-        self.cmd_pub = self.create_publisher(Twist, '/turtle1/cmd_vel', 10)
-        self.color_pub = self.create_publisher(String, '/dominant_color', 10)
+        self.linear_speed = self._param(
+            'linear_speed', 2.0, 'Forward/reverse speed in units per second.')
+        self.angular_speed = self._param(
+            'angular_speed', 2.0, 'Turn rate in radians per second.')
+        key_hold_time = self._param(
+            'key_hold_time', 0.3,
+            'Seconds a key counts as held after its last keypress event.')
+        publish_rate = self._param(
+            'publish_rate', 20.0, 'Rate in Hz at which /cmd_vel is published.')
+
+        self.cmd_pub = self.create_publisher(Twist, cmd_vel_topic, 10)
+        self.color_pub = self.create_publisher(String, dominant_color_topic, 10)
         self.create_subscription(
-            Color, '/turtle1/color_sensor', self.color_callback, 10)
+            Color, color_sensor_topic, self.color_callback, 10)
         self._last_dominant = None
 
-        self.keyboard = TerminalKeyboard(hold_time=0.3)
+        self.keyboard = TerminalKeyboard(hold_time=key_hold_time)
         self.keyboard.start()
 
         # Republish at a steady rate: turtlesim stops the turtle if it stops
         # hearing commands, so "no keys held" must be sent as an explicit zero.
-        self.create_timer(1.0 / 20.0, self._tick)
+        self.create_timer(1.0 / publish_rate, self._tick)
         self.get_logger().info(
             'Teleop ready. W/A/S/D or arrow keys to drive, q to quit.')
+        self.get_logger().info(
+            f'Publishing to {cmd_vel_topic}, listening on '
+            f'{color_sensor_topic}, reporting on {dominant_color_topic}.')
+
+    def _param(self, name, default, description):
+        """Declare a parameter with a description and return its value."""
+        self.declare_parameter(
+            name, default, ParameterDescriptor(description=description))
+        return self.get_parameter(name).value
 
     def _tick(self):
         if self.keyboard.quit_requested:
