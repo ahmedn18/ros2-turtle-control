@@ -1,0 +1,15 @@
+# colcon build artefacts
+build/
+install/
+log/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
