@@ -55,6 +55,8 @@ class TerminalKeyboard:
         self._hold_time = hold_time
         self._pressed = {}
         self._settings = None
+        self._fd = None
+        self._residual = ''
         self.quit_requested = False
 
     def start(self):
@@ -63,29 +65,59 @@ class TerminalKeyboard:
             raise RuntimeError(
                 'terminal teleop needs a TTY: start the node with "ros2 run" '
                 'in its own terminal, or set global_teleop:=true')
-        self._settings = termios.tcgetattr(sys.stdin)
-        tty.setcbreak(sys.stdin.fileno())
+        self._fd = sys.stdin.fileno()
+        self._settings = termios.tcgetattr(self._fd)
+        tty.setcbreak(self._fd)
 
     def stop(self):
         """Restore the terminal. Safe to call twice."""
         if self._settings is not None:
-            termios.tcsetattr(sys.stdin, termios.TCSADRAIN, self._settings)
+            termios.tcsetattr(self._fd, termios.TCSADRAIN, self._settings)
             self._settings = None
 
     def _read_pending(self):
-        """Drain everything stdin has buffered into the pressed-key table."""
-        while select.select([sys.stdin], [], [], 0.0)[0]:
-            key = sys.stdin.read(1)
-            if key == '\x1b' and select.select([sys.stdin], [], [], 0.01)[0]:
-                key += sys.stdin.read(2)  # arrow key escape sequence
-            if len(key) == 1:
-                key = key.lower()
+        """Drain every byte the terminal has ready.
+
+        This reads the file descriptor directly rather than going through
+        ``sys.stdin``. ``select`` reports readiness on the *fd*, but
+        ``sys.stdin`` is a buffered text wrapper: ``read(1)`` pulls a whole
+        chunk off the fd and returns one character of it, leaving the rest in
+        a Python-side buffer that ``select`` can no longer see. The drain loop
+        then exits and those keystrokes are lost -- which is exactly what a
+        key-repeat burst produces.
+        """
+        chunks = []
+        while select.select([self._fd], [], [], 0.0)[0]:
+            data = os.read(self._fd, 1024)
+            if not data:
+                break
+            chunks.append(data)
+        if chunks:
+            self._consume(b''.join(chunks).decode('utf-8', 'ignore'))
+
+    def _consume(self, text):
+        """Parse a run of terminal input into pressed-key timestamps."""
+        text = self._residual + text
+        self._residual = ''
+        now = time.monotonic()
+        index = 0
+        while index < len(text):
+            if text[index] == '\x1b':
+                key = text[index:index + 3]
+                if len(key) < 3:
+                    # Escape sequence split across reads; finish it next time.
+                    self._residual = key
+                    return
+                index += 3
+            else:
+                key = text[index].lower()
+                index += 1
             if key in TERMINAL_QUIT_KEYS:
                 self.quit_requested = True
                 continue
             action = TERMINAL_BINDINGS.get(key)
             if action is not None:
-                self._pressed[action] = time.monotonic()
+                self._pressed[action] = now
 
     def active_actions(self):
         """Return the actions whose keys are considered currently held."""
