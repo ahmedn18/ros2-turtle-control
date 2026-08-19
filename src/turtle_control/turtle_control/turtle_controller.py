@@ -70,23 +70,9 @@ class TurtleController(Node):
         cmd_type = TwistStamped if self.use_stamped_vel else Twist
         self.cmd_pub = self.create_publisher(cmd_type, cmd_vel_topic, 10)
         self.color_pub = self.create_publisher(String, dominant_color_topic, 10)
-        self.create_subscription(
+        self.color_sub = self.create_subscription(
             Color, color_sensor_topic, self.color_callback, 10)
         self._last_dominant = None
-
-        self.keyboard = make_keyboard(global_teleop, key_hold_time)
-        try:
-            self.keyboard.start()
-        except RuntimeError as exc:
-            # No usable keyboard source -- keep perception alive rather than
-            # taking the whole node (and the launch) down with us.
-            self.get_logger().warning(
-                f'Keyboard teleop disabled: {exc}. Perception still runs.')
-            self.keyboard = NullKeyboard()
-        if global_teleop and is_wayland_session():
-            self.get_logger().warning(
-                'Wayland session detected: it blocks global key capture. '
-                'Log in via "Ubuntu on Xorg" to use global_teleop.')
 
         # Republish at a steady rate: turtlesim stops the turtle if it stops
         # hearing commands, so "no keys held" must be sent as an explicit zero.
@@ -107,6 +93,22 @@ class TurtleController(Node):
                 'use_stamped_vel is set: turtlesim does not subscribe to '
                 'TwistStamped, so the turtle will not move. Verify with '
                 f'"ros2 topic echo {cmd_vel_topic}".')
+        if global_teleop and is_wayland_session():
+            self.get_logger().warning(
+                'Wayland session detected: it blocks global key capture. '
+                'Log in via "Ubuntu on Xorg" to use global_teleop.')
+
+        # Started last: TerminalKeyboard puts the terminal into cbreak mode,
+        # so nothing that might raise should run between here and spin().
+        self.keyboard = make_keyboard(global_teleop, key_hold_time)
+        try:
+            self.keyboard.start()
+        except RuntimeError as exc:
+            # No usable keyboard source -- keep perception alive rather than
+            # taking the whole node (and the launch) down with us.
+            self.get_logger().warning(
+                f'Keyboard teleop disabled: {exc}. Perception still runs.')
+            self.keyboard = NullKeyboard()
 
     def _param(self, name, default, description):
         """Declare a parameter with a description and return its value."""
@@ -178,8 +180,10 @@ class TurtleController(Node):
         self.color_pub.publish(String(data=dominant))
 
     def destroy_node(self):
-        """Always hand the terminal back before going away."""
-        self.keyboard.stop()
+        """Always hand the terminal back, even if startup died half-way."""
+        keyboard = getattr(self, 'keyboard', None)
+        if keyboard is not None:
+            keyboard.stop()
         super().destroy_node()
 
 
