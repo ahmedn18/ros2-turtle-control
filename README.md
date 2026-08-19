@@ -104,20 +104,51 @@ The same parameters, plus turtlesim's own `background_r` / `background_g` /
 ros2 launch turtle_control turtle_control.launch.py background_r:=255 background_g:=0 background_b:=0 global_teleop:=true
 ```
 
-That example repaints the background red, and `/dominant_color` starts
-reporting `Red` instead of the default `Blue` — the perception half reacting to
-a change made entirely from the command line. `--show-args` lists them all.
+That example repaints the window background red and enables global teleop,
+both from the command line with no code change. `--show-args` lists every
+argument with its description.
+
+Note that the background colour does *not* affect `/dominant_color` — see
+below for why.
 
 ## How the dominant colour is chosen
 
-The colour sensor reports the RGB value under the turtle. The largest of the
-three channels wins; ties resolve to the earlier channel in R, G, B order,
-which only matters on an exactly grey background. The sensor fires on every
-render frame (~62 Hz), so the node logs only when the label *changes* while
-still republishing every sample.
+The largest of the three channels wins. Ties resolve to the earlier channel in
+R, G, B order — deterministic, but see the caveat below. The sensor fires on
+every render frame (~62 Hz), so the node logs only when the label *changes*
+while still republishing every sample.
 
-turtlesim's default background is `(69, 86, 255)`, so the turtle reports `Blue`
-until the background is changed.
+### What the sensor actually reads
+
+It is worth being precise, because turtlesim is not intuitive here. The sensor
+does **not** read the window background. `Turtle::update()` samples the *pen
+trail layer*:
+
+```cpp
+QRgb pixel = path_image.pixel((pos_ * meter_).toPoint());
+```
+
+and `TurtleFrame::clear()` fills that layer with `qRgba(255, 255, 255, 0)` —
+transparent white — without consulting the `background_r/g/b` parameters. Two
+consequences:
+
+- On untouched ground the sensor reports `(255, 255, 255)`. All three channels
+  tie, so the node reports `Red` by its tie rule. This is the resting state,
+  not a detection.
+- Changing `background_r/g/b` repaints the window but **never** changes
+  `/dominant_color`.
+
+What *does* change the reading is the pen, since the pen draws into the very
+layer the sensor samples. The pen is on by default, so the reading changes as
+soon as the turtle moves and starts laying a trail. To drive the perception
+deliberately, set a pen colour and drive over the line:
+
+```bash
+ros2 service call /turtle1/set_pen turtlesim/srv/SetPen "{r: 0, g: 255, b: 0, width: 10, off: 0}"
+```
+
+`/dominant_color` then reports `Green`. This doubles as a movement test: if the
+label changes when you press `W`, the teleop half is working.
 
 ## Design notes
 
