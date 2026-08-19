@@ -1,12 +1,15 @@
-"""Keyboard teleoperation for turtlesim.
+"""Keyboard teleoperation and colour perception for turtlesim.
 
 Reads WASD / arrow keys and publishes velocity commands that respect the
-turtle's non-holonomic constraints.
+turtle's non-holonomic constraints, while watching the turtle's colour sensor
+and reporting which RGB channel dominates the background underneath it.
 """
 
 import rclpy
 from geometry_msgs.msg import Twist
 from rclpy.node import Node
+from std_msgs.msg import String
+from turtlesim.msg import Color
 
 from turtle_control.keyboard_reader import (
     FORWARD,
@@ -18,7 +21,13 @@ from turtle_control.keyboard_reader import (
 
 
 class TurtleController(Node):
-    """Turn held keys into ``geometry_msgs/msg/Twist`` on ``/cmd_vel``."""
+    """Drive the turtle from the keyboard and classify what it drives over.
+
+    Publisher side: held keys become ``geometry_msgs/msg/Twist`` on
+    ``/cmd_vel``. Subscriber side: ``turtlesim/msg/Color`` samples from the
+    turtle's colour sensor become a dominant-channel label on
+    ``/dominant_color``.
+    """
 
     def __init__(self):
         super().__init__('turtle_controller')
@@ -27,6 +36,10 @@ class TurtleController(Node):
         self.angular_speed = 2.0
 
         self.cmd_pub = self.create_publisher(Twist, '/turtle1/cmd_vel', 10)
+        self.color_pub = self.create_publisher(String, '/dominant_color', 10)
+        self.create_subscription(
+            Color, '/turtle1/color_sensor', self.color_callback, 10)
+        self._last_dominant = None
 
         self.keyboard = TerminalKeyboard(hold_time=0.3)
         self.keyboard.start()
@@ -62,6 +75,26 @@ class TurtleController(Node):
         if RIGHT in actions:
             msg.angular.z -= self.angular_speed
         return msg
+
+    def color_callback(self, msg):
+        """Classify the background colour under the turtle and republish it.
+
+        "Major colour" is taken to be the largest of the three channels. Ties
+        resolve to the earlier channel in R, G, B order, which is arbitrary but
+        deterministic -- an exact tie only happens on a grey background.
+        """
+        channels = {'Red': msg.r, 'Green': msg.g, 'Blue': msg.b}
+        dominant = max(channels, key=channels.get)
+
+        # The colour sensor fires on every render frame (~62 Hz), so log only
+        # on a transition; publishing every sample is still cheap and useful.
+        if dominant != self._last_dominant:
+            self.get_logger().info(
+                f'Major colour: {dominant} '
+                f'(r={msg.r}, g={msg.g}, b={msg.b})')
+            self._last_dominant = dominant
+
+        self.color_pub.publish(String(data=dominant))
 
     def destroy_node(self):
         """Always hand the terminal back before going away."""
