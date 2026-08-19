@@ -4,8 +4,13 @@ Backends expose one tiny interface -- :meth:`start`, :meth:`stop` and
 :meth:`active_actions` -- so the node never has to care which one it holds.
 ``active_actions`` returns a subset of ``{FORWARD, REVERSE, LEFT, RIGHT}``;
 turning those into velocities is the node's job.
+
+Three backends are available: :class:`TerminalKeyboard` (reads stdin, needs a
+focused TTY), :class:`GlobalKeyboard` (hooks the OS, works from any window) and
+:class:`NullKeyboard` (no input at all, so the node degrades instead of dying).
 """
 
+import os
 import select
 import sys
 import termios
@@ -90,3 +95,105 @@ class TerminalKeyboard:
             action for action, stamp in self._pressed.items()
             if now - stamp <= self._hold_time
         }
+
+
+#: Printable keys -> action for the global backend.
+GLOBAL_CHAR_BINDINGS = {'w': FORWARD, 's': REVERSE, 'a': LEFT, 'd': RIGHT}
+
+#: pynput special-key *names* -> action, resolved without importing pynput.
+GLOBAL_KEY_NAMES = {'up': FORWARD, 'down': REVERSE, 'left': LEFT, 'right': RIGHT}
+
+
+def is_wayland_session():
+    """True on Wayland, which blocks applications from reading global keys."""
+    return os.environ.get('XDG_SESSION_TYPE', '').lower() == 'wayland'
+
+
+class GlobalKeyboard:
+    """Hook the keyboard at OS level, so window focus stops mattering.
+
+    Unlike a terminal, ``pynput`` reports releases as well as presses, so held
+    keys are tracked exactly and the expiry heuristic is not needed.
+
+    Two environment caveats: on Wayland (the Ubuntu 24.04 default) global
+    capture is blocked by design -- log in to an Xorg session instead -- and on
+    macOS the terminal needs Accessibility permission.
+    """
+
+    def __init__(self):
+        self._active = set()
+        self._listener = None
+        # Ctrl-C in the launching terminal is the way out of this mode; a
+        # global "q" would kill the node while typing in any other window.
+        self.quit_requested = False
+
+    def start(self):
+        """Start the OS-level listener on a daemon thread."""
+        try:
+            from pynput import keyboard
+        except ImportError as exc:
+            raise RuntimeError(
+                'global teleop needs pynput '
+                '("sudo apt install python3-pynput")') from exc
+
+        self._listener = keyboard.Listener(
+            on_press=self._on_press, on_release=self._on_release)
+        self._listener.daemon = True
+        self._listener.start()
+
+    def stop(self):
+        """Tear the listener down. Safe to call twice."""
+        if self._listener is not None:
+            self._listener.stop()
+            self._listener = None
+
+    @staticmethod
+    def _resolve(key):
+        """Map a pynput key event to an action, or None if unbound."""
+        char = getattr(key, 'char', None)
+        if char:
+            return GLOBAL_CHAR_BINDINGS.get(char.lower())
+        name = getattr(key, 'name', None)
+        return GLOBAL_KEY_NAMES.get(name) if name else None
+
+    def _on_press(self, key):
+        action = self._resolve(key)
+        if action is not None:
+            self._active.add(action)
+
+    def _on_release(self, key):
+        action = self._resolve(key)
+        if action is not None:
+            self._active.discard(action)
+
+    def active_actions(self):
+        """Return the actions whose keys are currently held down."""
+        return set(self._active)
+
+
+class NullKeyboard:
+    """Backend that never reports input.
+
+    Used when no keyboard source can be opened -- most often because the node
+    was started by a launch file and so has no TTY. Perception keeps running
+    instead of the whole node dying on startup.
+    """
+
+    quit_requested = False
+
+    def start(self):
+        """Nothing to set up."""
+
+    def stop(self):
+        """Nothing to tear down."""
+
+    def active_actions(self):
+        """Never any input."""
+        return set()
+
+
+def make_keyboard(global_teleop, hold_time):
+    """Return the backend matching the requested teleop mode."""
+    if global_teleop:
+        return GlobalKeyboard()
+    return TerminalKeyboard(hold_time=hold_time)

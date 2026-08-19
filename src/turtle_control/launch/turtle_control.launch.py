@@ -29,6 +29,8 @@ ARGUMENTS = [
      'Forward/reverse speed in units per second.'),
     ('angular_speed', '2.0',
      'Turn rate in radians per second.'),
+    ('global_teleop', 'false',
+     'Capture keys OS-wide, so the turtle is drivable from any window.'),
     ('use_stamped_vel', 'false',
      'Publish geometry_msgs/msg/TwistStamped instead of Twist.'),
     ('background_r', '69',
@@ -62,9 +64,10 @@ def generate_launch_description():
         }],
     )
 
-    # NOTE: a launch-managed process does not inherit this terminal's stdin,
-    # so the keyboard reader has no TTY to read from here. See the README --
-    # global_teleop:=true (added later) is the fix.
+    # A launch-managed process does not inherit this terminal's stdin, so the
+    # terminal keyboard reader has no TTY here and quietly disables itself.
+    # Pass global_teleop:=true to drive the turtle from a launch file; the
+    # alternative is prefix='xterm -e', which hands the node its own terminal.
     controller = Node(
         package='turtle_control',
         executable='turtle_controller',
@@ -78,6 +81,7 @@ def generate_launch_description():
             'linear_speed': _typed('linear_speed', float),
             'angular_speed': _typed('angular_speed', float),
             'use_stamped_vel': _typed('use_stamped_vel', bool),
+            'global_teleop': _typed('global_teleop', bool),
         }],
     )
 
