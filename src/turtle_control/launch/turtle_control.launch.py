@@ -29,6 +29,8 @@ ARGUMENTS = [
      'Forward/reverse speed in units per second.'),
     ('angular_speed', '2.0',
      'Turn rate in radians per second.'),
+    ('use_stamped_vel', 'false',
+     'Publish geometry_msgs/msg/TwistStamped instead of Twist.'),
     ('background_r', '69',
      'turtlesim background red channel, 0-255.'),
     ('background_g', '86',
@@ -75,6 +77,7 @@ def generate_launch_description():
             'dominant_color_topic': _typed('dominant_color_topic', str),
             'linear_speed': _typed('linear_speed', float),
             'angular_speed': _typed('angular_speed', float),
+            'use_stamped_vel': _typed('use_stamped_vel', bool),
         }],
     )
 
